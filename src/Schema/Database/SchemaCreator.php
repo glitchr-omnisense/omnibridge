@@ -18,6 +18,14 @@ use Omnibridge\Schema\Description;
  *
  * On SQLite the statements run in one transaction (all or nothing); MySQL
  * commits each one itself.
+ *
+ * omnibridge:schema:update's work too, on a database that holds tables
+ * already: the database read through PDO (MySqlSchema::read(),
+ * SqliteSchema::read()) and brought to the description by the writer's
+ * AlterStatements (both writers are one).
+ *
+ *     $creator->alterations($description);  // what would run (--dump-sql); none when up to date
+ *     $creator->update($description);       // runs them (--force)
  */
 final class SchemaCreator
 {
@@ -48,6 +56,89 @@ final class SchemaCreator
      */
     public function statements(Description $description): array
     {
+        return $this->connectionWriter()->create($description);
+    }
+
+    /**
+     * The statements update() runs, in order: those that bring the database's tables to the description
+     * (AlterStatements::alter()), none when the database holds them already. Its tables the description does not hold
+     * are never dropped; those of $ignore are not even read.
+     *
+     * @param list<string> $ignore tables of the database left out (doctrine_migration_versions...)
+     *
+     * @return list<string>
+     */
+    public function alterations(Description $description, array $ignore = []): array
+    {
+        $writer = $this->connectionWriter();
+        if (!$writer instanceof AlterStatements) {
+            throw new \DomainException(\sprintf('The schema writer of PDO\'s "%s" driver cannot alter a database.', $this->driver()));
+        }
+        $tables = match ($this->driver()) {
+            'mysql' => MySqlSchema::read($this->pdo, null, $ignore, $this->types->mysql())->tables,
+            'sqlite' => SqliteSchema::read($this->pdo, $ignore, $this->types)->tables,
+        };
+
+        return $writer->alter($description, $tables);
+    }
+
+    /**
+     * Brings the database's tables to the description (alterations()). On SQLite the statements run in one
+     * transaction, PRAGMA foreign_keys outside it (the pragma does nothing inside one), the connection given back the
+     * value it had; MySQL commits each one itself.
+     *
+     * @param list<string> $ignore tables of the database left out
+     *
+     * @return list<string> the statements run
+     */
+    public function update(Description $description, array $ignore = []): array
+    {
+        $statements = $this->alterations($description, $ignore);
+        if ([] === $statements) {
+            return [];
+        }
+        if ('sqlite' !== $this->driver()) {
+            foreach ($statements as $statement) {
+                $this->pdo->exec($statement);
+            }
+
+            return $statements;
+        }
+
+        $pragma = static fn (string $statement): bool => 1 === preg_match('/^PRAGMA\s+foreign_keys\s*=/i', $statement);
+        $keys = array_values(array_filter($statements, $pragma));
+        $before = [] === $keys ? null : (int) $this->pdo->query('PRAGMA foreign_keys')->fetchColumn();
+        if (null !== $before) {
+            $this->pdo->exec('PRAGMA foreign_keys = OFF');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            foreach ($statements as $statement) {
+                if (!$pragma($statement)) {
+                    $this->pdo->exec($statement);
+                }
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        } finally {
+            if (null !== $before) {
+                $this->pdo->exec('PRAGMA foreign_keys = '.($before ? 'ON' : 'OFF'));
+            }
+        }
+
+        return $statements;
+    }
+
+    /**
+     * The writer for this connection. On MySQL a collation given as null is the database's own default one when the
+     * database's character set is the one asked, else the character set's default.
+     */
+    private function connectionWriter(): Statements
+    {
         $options = $this->options;
         if ('mysql' === $this->driver() && \array_key_exists('collation', $options) && null === $options['collation']) {
             [$charset, $collation] = $this->pdo->query('SELECT @@character_set_database, @@collation_database')->fetch(\PDO::FETCH_NUM);
@@ -56,7 +147,7 @@ final class SchemaCreator
             }
         }
 
-        return self::writer($this->driver(), $this->types, $options)->create($description);
+        return self::writer($this->driver(), $this->types, $options);
     }
 
     /** @return list<string> the tables of the description the database already holds */

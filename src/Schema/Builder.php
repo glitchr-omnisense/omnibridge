@@ -9,6 +9,7 @@ use Omnibridge\Schema\Declaration\Attribute;
 use Omnibridge\Schema\Declaration\AttributeReader;
 use Omnibridge\Schema\Declaration\ClassDeclaration;
 use Omnibridge\Schema\Declaration\Declarations;
+use Omnibridge\Schema\Declaration\Vocabulary;
 
 /**
  * The description of a set of entity classes, built from their declarations
@@ -147,6 +148,8 @@ final class Builder
             }
             $class->setIdentifier($parent->identifier, $parent->identifierPositions);
             $class->setDiscriminatorMap($parent->discriminatorMap);
+            // ClassMetadataFactory: the parent's lifecycle callbacks first, the class's own added after them.
+            $class->lifecycleCallbacks = $parent->lifecycleCallbacks;
             foreach ($parent->subClasses as $subClass) {
                 $class->addSubClass($subClass);
             }
@@ -253,6 +256,26 @@ final class Builder
 
                 if (null !== ($map = $declaration->attribute('DiscriminatorMap'))) {
                     $class->setDiscriminatorMap($map->get('value'));
+                }
+            }
+        }
+
+        // The lifecycle callbacks, as Doctrine's attribute driver reads them: only on a class marked
+        // #[HasLifecycleCallbacks], each public method's lifecycle attributes (one callback per event, in the order the
+        // attributes are first written), an embeddable refused.
+        if (null !== $declaration->attribute('HasLifecycleCallbacks')) {
+            if ($class->isEmbeddedClass) {
+                throw new \LogicException(\sprintf('#[HasLifecycleCallbacks] on the embeddable %s: an embeddable has no lifecycle.', $class->name));
+            }
+            foreach ($declaration->methods as $method) {
+                $events = [];
+                foreach ($method->attributes as $attribute) {
+                    if (isset(Vocabulary::CALLBACKS[$attribute->name])) {
+                        $events[$attribute->name] ??= Vocabulary::CALLBACKS[$attribute->name];
+                    }
+                }
+                foreach ($events as $event) {
+                    $class->addLifecycleCallback($method->name, $event);
                 }
             }
         }
@@ -431,6 +454,7 @@ final class Builder
             $fields,
             $relations,
             $subclasses,
+            Entity::EMBEDDABLE === $kind ? [] : $class->lifecycleCallbacks,
         );
     }
 }

@@ -55,6 +55,8 @@ final class Draft
     public array $fieldMappings = [];
     /** @var array<string, string> column => property */
     public array $fieldNames = [];
+    /** @var array<string, list<string>> the lifecycle callbacks: the methods called on each event (prePersist...), as Doctrine's ClassMetadata::$lifecycleCallbacks */
+    public array $lifecycleCallbacks = [];
     /** @var array<string, array<string, mixed>> */
     public array $associationMappings = [];
 
@@ -99,6 +101,15 @@ final class Draft
     public function hasAssociation(string $property): bool
     {
         return isset($this->associationMappings[$property]);
+    }
+
+    /** ClassMetadata::addLifecycleCallback(): a method called on an event, once. */
+    public function addLifecycleCallback(string $method, string $event): void
+    {
+        if (\in_array($method, $this->lifecycleCallbacks[$event] ?? [], true)) {
+            return;
+        }
+        $this->lifecycleCallbacks[$event][] = $method;
     }
 
     /** A field's mapping as declared ({fieldName, type?, columnName?, length?, nullable?, id?...}), completed and added. */

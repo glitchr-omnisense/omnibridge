@@ -192,26 +192,71 @@ final class MySqlSchema
         return $differences;
     }
 
-    /** @return list<string> */
-    private function tableDifferences(Table $table, array $actual): array
+    /**
+     * A table of the description as read() would read it from a database that holds it: each column's SQL type
+     * (columnType()), nullable, default and auto-increment, the primary key, each index and foreign key by name.
+     * What differences() compares a table with, and what MySqlStatements::alter() brings a table to.
+     *
+     * @return array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string}>}
+     */
+    public function expected(Table $table): array
     {
-        $name = $table->name;
-        $differences = [];
-
-        $expectedColumns = array_keys($table->columns);
-        $actualColumns = array_keys($actual['columns']);
-        if (array_diff($expectedColumns, $actualColumns) || array_diff($actualColumns, $expectedColumns)) {
-            $differences[] = $name.': columns '.json_encode(array_values(array_diff($expectedColumns, $actualColumns))).' missing, '.json_encode(array_values(array_diff($actualColumns, $expectedColumns))).' more';
-        }
-
-        foreach (array_intersect_key($table->columns, $actual['columns']) as $columnName => $column) {
-            $expected = [
+        $columns = [];
+        foreach ($table->columns as $columnName => $column) {
+            $columns[$columnName] = [
                 'type' => $this->columnType($column),
                 'nullable' => $column->nullable,
                 'default' => self::default($column),
                 'autoincrement' => $column->autoincrement,
             ];
-            foreach ($expected as $key => $value) {
+        }
+
+        $indexes = [];
+        foreach ($table->indexes as $index) {
+            $indexes[$index->name] = ['columns' => $index->columns, 'unique' => $index->unique, 'flags' => $index->flags];
+        }
+
+        $foreignKeys = [];
+        foreach ($table->foreignKeys as $foreignKey) {
+            $foreignKeys[$foreignKey->name] = ['columns' => $foreignKey->columns, 'table' => $foreignKey->table, 'referencedColumns' => $foreignKey->referencedColumns, 'onDelete' => ForeignKey::action($foreignKey->onDelete), 'onUpdate' => ForeignKey::action($foreignKey->onUpdate)];
+        }
+
+        return ['columns' => $columns, 'primaryKey' => $table->primaryKey, 'indexes' => $indexes, 'foreignKeys' => $foreignKeys];
+    }
+
+    /**
+     * Whether a column read is the column expected (expected()'s): the same SQL type (sameType()), nullable, default
+     * and auto-increment.
+     *
+     * @param array{type: string, nullable: bool, default: ?string, autoincrement: bool} $expected
+     * @param array{type: string, nullable: bool, default: ?string, autoincrement: bool} $actual
+     */
+    public static function sameColumn(array $expected, array $actual): bool
+    {
+        foreach ($expected as $key => $value) {
+            if ('type' === $key ? !self::sameType((string) $value, (string) $actual['type']) : $value !== $actual[$key]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @return list<string> */
+    private function tableDifferences(Table $table, array $actual): array
+    {
+        $name = $table->name;
+        $differences = [];
+        $expected = $this->expected($table);
+
+        $expectedColumns = array_keys($expected['columns']);
+        $actualColumns = array_keys($actual['columns']);
+        if (array_diff($expectedColumns, $actualColumns) || array_diff($actualColumns, $expectedColumns)) {
+            $differences[] = $name.': columns '.json_encode(array_values(array_diff($expectedColumns, $actualColumns))).' missing, '.json_encode(array_values(array_diff($actualColumns, $expectedColumns))).' more';
+        }
+
+        foreach (array_intersect_key($expected['columns'], $actual['columns']) as $columnName => $properties) {
+            foreach ($properties as $key => $value) {
                 if ('type' === $key && self::sameType((string) $value, (string) $actual['columns'][$columnName]['type'])) {
                     continue;
                 }
@@ -221,22 +266,13 @@ final class MySqlSchema
             }
         }
 
-        if ($table->primaryKey !== $actual['primaryKey']) {
-            $differences[] = $name.': primary key '.json_encode($table->primaryKey).' / '.json_encode($actual['primaryKey']);
+        if ($expected['primaryKey'] !== $actual['primaryKey']) {
+            $differences[] = $name.': primary key '.json_encode($expected['primaryKey']).' / '.json_encode($actual['primaryKey']);
         }
 
-        $indexes = [];
-        foreach ($table->indexes as $index) {
-            $indexes[$index->name] = ['columns' => $index->columns, 'unique' => $index->unique, 'flags' => $index->flags];
-        }
-        $differences = array_merge($differences, self::named($name, 'index', $indexes, $actual['indexes']));
+        $differences = array_merge($differences, self::named($name, 'index', $expected['indexes'], $actual['indexes']));
 
-        $foreignKeys = [];
-        foreach ($table->foreignKeys as $foreignKey) {
-            $foreignKeys[$foreignKey->name] = ['columns' => $foreignKey->columns, 'table' => $foreignKey->table, 'referencedColumns' => $foreignKey->referencedColumns, 'onDelete' => ForeignKey::action($foreignKey->onDelete), 'onUpdate' => ForeignKey::action($foreignKey->onUpdate)];
-        }
-
-        return array_merge($differences, self::named($name, 'foreign key', $foreignKeys, $actual['foreignKeys']));
+        return array_merge($differences, self::named($name, 'foreign key', $expected['foreignKeys'], $actual['foreignKeys']));
     }
 
     /**

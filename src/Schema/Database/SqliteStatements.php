@@ -5,6 +5,7 @@ namespace Omnibridge\Schema\Database;
 use Omnibridge\Schema\Column;
 use Omnibridge\Schema\Description;
 use Omnibridge\Schema\ForeignKey;
+use Omnibridge\Schema\Index;
 use Omnibridge\Schema\Table;
 
 /**
@@ -23,9 +24,37 @@ use Omnibridge\Schema\Table;
  * has no other primary key clause). Defaults as DBAL writes them (Literals),
  * DEFAULT NULL on a nullable column without one; foreign keys NOT DEFERRABLE
  * INITIALLY IMMEDIATE. Every name is quoted with double quotes.
+ *
+ * alter() (AlterStatements) brings a database read by SqliteSchema::read() to
+ * the description, comparing each table as SqliteSchema::differences() does
+ * (SqliteSchema::expected()). SQLite's ALTER TABLE adds a column and little
+ * else, so a table changes in one of two ways:
+ *
+ * - only new columns at the end of the table, each one SQLite can add (no
+ *   auto-increment, nullable or with a default; a foreign key is a table
+ *   constraint here, which ALTER TABLE cannot add), and changed indexes: an
+ *   ALTER TABLE ... ADD COLUMN per column, a DROP INDEX and a CREATE INDEX per
+ *   index;
+ * - anything else (a column changed, dropped or put between two others, the
+ *   primary key, a foreign key): the table rebuilt as SQLite documents it -
+ *   CREATE TABLE "__omnibridge_new_<table>" with the description's
+ *   definition, INSERT INTO it the rows of the columns both hold, DROP TABLE
+ *   of the old one, ALTER TABLE ... RENAME TO the table's name, its indexes
+ *   created again.
+ *
+ * The new tables are created, with their indexes, before any rebuild. When a
+ * table is rebuilt the statements begin with PRAGMA foreign_keys = OFF and end
+ * with PRAGMA foreign_keys = ON: dropping the old table must neither cascade
+ * nor be refused for the rows that reference it. That pragma does nothing
+ * inside a transaction, so whoever runs the statements in one runs these two
+ * outside it (SchemaCreator::update() does, and gives the connection back the
+ * value it had).
  */
-final class SqliteStatements implements Statements
+final class SqliteStatements implements Statements, AlterStatements
 {
+    /** The prefix of the table a rebuild writes before it takes the table's name (alter()). */
+    public const REBUILT = '__omnibridge_new_';
+
     public function __construct(private readonly ColumnTypes $types = new ColumnTypes())
     {
     }
@@ -40,12 +69,100 @@ final class SqliteStatements implements Statements
         $statements = [];
         foreach ($description->tables as $table) {
             $statements[] = $this->table($table);
-            foreach ($table->indexes as $index) {
-                $statements[] = 'CREATE '.($index->unique ? 'UNIQUE ' : '').'INDEX '.self::quote($index->name).' ON '.self::quote($table->name).' ('.self::quoteAll($index->columns).')';
-            }
+            array_push($statements, ...$this->indexes($table));
         }
 
         return $statements;
+    }
+
+    public function alter(Description $description, array $tables): array
+    {
+        $schema = SqliteSchema::of($tables, $this->types);
+        $create = [];
+        $changes = [];
+        $rebuilt = false;
+        foreach ($description->tables as $name => $table) {
+            if (!isset($tables[$name])) {
+                $create[] = $this->table($table);
+                array_push($create, ...$this->indexes($table));
+                continue;
+            }
+            $actual = $tables[$name];
+            $expected = $schema->expected($table);
+            // Read back as expected, the columns in their order (SqliteSchema::differences() compares the order too).
+            if ($expected == $actual && array_keys($expected['columns']) === array_keys($actual['columns'])) {
+                continue;
+            }
+
+            if ($this->addable($table, $expected, $actual)) {
+                foreach (array_diff_key($table->columns, $actual['columns']) as $column) {
+                    $changes[] = 'ALTER TABLE '.self::quote($name).' ADD COLUMN '.$this->column($column);
+                }
+                foreach ($actual['indexes'] as $index => $properties) {
+                    if (!isset($expected['indexes'][$index]) || $expected['indexes'][$index] != $properties) {
+                        $changes[] = 'DROP INDEX '.self::quote((string) $index);
+                    }
+                }
+                foreach ($table->indexes as $index) {
+                    if (!isset($actual['indexes'][$index->name]) || $actual['indexes'][$index->name] != $expected['indexes'][$index->name]) {
+                        $changes[] = $this->index($table, $index);
+                    }
+                }
+                continue;
+            }
+
+            $rebuilt = true;
+            $temporary = self::REBUILT.$name;
+            $common = self::quoteAll(array_values(array_intersect(array_keys($table->columns), array_keys($actual['columns']))));
+            $changes[] = $this->table(new Table($temporary, $table->columns, $table->primaryKey, [], $table->foreignKeys));
+            if ('' !== $common) {
+                $changes[] = 'INSERT INTO '.self::quote($temporary).' ('.$common.') SELECT '.$common.' FROM '.self::quote($name);
+            }
+            $changes[] = 'DROP TABLE '.self::quote($name);
+            $changes[] = 'ALTER TABLE '.self::quote($temporary).' RENAME TO '.self::quote($name);
+            array_push($changes, ...$this->indexes($table));
+        }
+
+        return $rebuilt
+            ? ['PRAGMA foreign_keys = OFF', ...$create, ...$changes, 'PRAGMA foreign_keys = ON']
+            : [...$create, ...$changes];
+    }
+
+    /**
+     * Whether ALTER TABLE ... ADD COLUMN and the indexes' statements are enough: the table read holds the
+     * description's columns in their order, then only new ones SQLite can add, the same primary key and foreign keys.
+     *
+     * @param array<string, mixed> $expected SqliteSchema::expected()'s
+     * @param array<string, mixed> $actual   as SqliteSchema::read() reads the table
+     */
+    private function addable(Table $table, array $expected, array $actual): bool
+    {
+        if ($expected['primaryKey'] !== $actual['primaryKey'] || $expected['foreignKeys'] != $actual['foreignKeys']) {
+            return false;
+        }
+        $kept = array_slice($expected['columns'], 0, \count($actual['columns']), true);
+        if ($kept !== $actual['columns']) {
+            return false;
+        }
+        foreach (array_diff_key($table->columns, $actual['columns']) as $column) {
+            $resolved = $this->types->resolve($column);
+            if ($column->autoincrement || (!$column->nullable && null === Literals::default($resolved))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @return list<string> the CREATE INDEX of each of the table's indexes */
+    private function indexes(Table $table): array
+    {
+        return array_map(fn (Index $index): string => $this->index($table, $index), array_values($table->indexes));
+    }
+
+    private function index(Table $table, Index $index): string
+    {
+        return 'CREATE '.($index->unique ? 'UNIQUE ' : '').'INDEX '.self::quote($index->name).' ON '.self::quote($table->name).' ('.self::quoteAll($index->columns).')';
     }
 
     /** The CREATE TABLE of one table: its columns, primary key and foreign keys. */

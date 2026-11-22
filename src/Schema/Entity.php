@@ -8,6 +8,13 @@ namespace Omnibridge\Schema;
  * identifier, its fields and its relations, by property (the inherited ones
  * among them). A mapped superclass or an embeddable has no table of its own
  * (kind), its fields are copied into the entities that extend or embed it.
+ *
+ * Its lifecycle callbacks (callbacks, since 2.1.0): the methods of a class
+ * marked #[HasLifecycleCallbacks] that carry #[PrePersist], #[PreUpdate]...,
+ * by the event they answer (prePersist, postPersist, preUpdate, postUpdate,
+ * preRemove, postRemove, postLoad, preFlush), the parents' first - what
+ * Doctrine's ClassMetadata::$lifecycleCallbacks holds, so that a persistence
+ * other than Doctrine calls them at the same moments.
  */
 final class Entity
 {
@@ -22,6 +29,7 @@ final class Entity
      * @param array<string, Field>    $fields     by property
      * @param array<string, Relation> $relations  by property
      * @param list<string>            $subclasses the entities below it in its hierarchy
+     * @param array<string, list<string>> $callbacks the lifecycle callbacks: event => methods, in the order they are called
      */
     public function __construct(
         public readonly string $class,
@@ -34,6 +42,7 @@ final class Entity
         public readonly array $fields = [],
         public readonly array $relations = [],
         public readonly array $subclasses = [],
+        public readonly array $callbacks = [],
     ) {
     }
 

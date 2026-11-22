@@ -121,10 +121,9 @@ final class SqliteSchema
      */
     public function differences(Description $description): array
     {
-        $statements = new SqliteStatements($this->types);
         $expected = [];
         foreach ($description->tables as $name => $table) {
-            $expected[$name] = $this->expected($table, $statements);
+            $expected[$name] = $this->expected($table);
         }
 
         return array_map(
@@ -143,9 +142,15 @@ final class SqliteSchema
         return MySqlSchema::compare($this->tables, $other->tables);
     }
 
-    /** @return array<string, mixed> a table of the description as read() would read it from the database SqliteStatements make */
-    private function expected(Table $table, SqliteStatements $statements): array
+    /**
+     * A table of the description as read() would read it from the database SqliteStatements make: what differences()
+     * compares a table with, and what SqliteStatements::alter() brings a table to.
+     *
+     * @return array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array<string, mixed>>}
+     */
+    public function expected(Table $table): array
     {
+        $statements = new SqliteStatements($this->types);
         $columns = [];
         foreach ($table->columns as $name => $column) {
             $resolved = $this->types->resolve($column);
