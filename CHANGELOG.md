@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1] - 2026-11-30
+
+### Fixed
+- The schema's alter statements typed through (`AlterStatements::alter()` takes the tables as `MySqlSchema::read()` and
+  `SqliteSchema::read()` give them); `SchemaCreator` refuses a driver it cannot read with a `DomainException`, and a
+  `RuntimeException` when `PRAGMA foreign_keys` cannot be read. No behaviour changed.
+
 ## 2.1.0
 
 Additive (no signature changed, no method added to an existing interface):
