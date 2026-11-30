@@ -30,6 +30,7 @@ final class SchemaUpdateTest extends TestCase
 {
     private static function fixtures(): Description
     {
+        /** @var list<class-string> $classes */
         $classes = require __DIR__.'/../Fixtures/Schema/load.php';
 
         return (new Builder(naming: new CamelCaseNaming(['Omnibridge\\Tests\\Fixtures\\Schema\\']), rules: [new LocaleRule()]))->build($classes);
@@ -124,6 +125,26 @@ final class SchemaUpdateTest extends TestCase
         return $pdo;
     }
 
+    private static function query(\PDO $pdo, string $sql): \PDOStatement
+    {
+        $statement = $pdo->query($sql);
+        self::assertInstanceOf(\PDOStatement::class, $statement, $sql);
+
+        return $statement;
+    }
+
+    /** @return list<string> a query's first column */
+    private static function column(\PDO $pdo, string $sql): array
+    {
+        $values = [];
+        foreach (self::query($pdo, $sql)->fetchAll(\PDO::FETCH_COLUMN) as $value) {
+            self::assertIsString($value);
+            $values[] = $value;
+        }
+
+        return $values;
+    }
+
     private static function seed(\PDO $pdo): void
     {
         $pdo->exec("INSERT INTO author (id, name) VALUES (1, 'Ada')");
@@ -206,7 +227,7 @@ final class SchemaUpdateTest extends TestCase
         ], $creator->update(self::added()));
 
         self::assertSame([], SqliteSchema::read($pdo, [], self::types())->differences(self::added()));
-        self::assertSame([['id' => 1, 'title' => 'Hello', 'visible' => 1], ['id' => 2, 'title' => 'World', 'visible' => 1]], $pdo->query('SELECT id, title, visible FROM page ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC));
+        self::assertSame([['id' => 1, 'title' => 'Hello', 'visible' => 1], ['id' => 2, 'title' => 'World', 'visible' => 1]], self::query($pdo, 'SELECT id, title, visible FROM page ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC));
     }
 
     public function testSqliteRebuildsATableItCannotAlterAndKeepsItsRows(): void
@@ -226,20 +247,20 @@ final class SchemaUpdateTest extends TestCase
         self::assertSame($statements, $creator->update(self::after()));
         self::assertSame([], SqliteSchema::read($pdo, ['cache_items'], self::types())->differences(self::after()), 'read back as the description');
         self::assertSame([], $creator->alterations(self::after(), ['cache_items']), 'a second update has nothing to do');
-        self::assertSame('1', (string) $pdo->query('PRAGMA foreign_keys')->fetchColumn(), 'the connection\'s foreign keys as they were');
-        self::assertSame(['cache_items'], $pdo->query("SELECT name FROM sqlite_master WHERE name = 'cache_items'")->fetchAll(\PDO::FETCH_COLUMN), 'a table the description does not hold is kept');
-        self::assertSame([['id' => 1, 'title' => 'Hello', 'slug' => '', 'author_id' => 1], ['id' => 2, 'title' => 'World', 'slug' => '', 'author_id' => null]], $pdo->query('SELECT id, title, slug, author_id FROM page ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC));
-        self::assertSame([['name' => 'Ada', 'email' => null]], $pdo->query('SELECT name, email FROM author')->fetchAll(\PDO::FETCH_ASSOC));
+        self::assertSame('1', (string) self::query($pdo, 'PRAGMA foreign_keys')->fetchColumn(), 'the connection\'s foreign keys as they were');
+        self::assertSame(['cache_items'], self::column($pdo, "SELECT name FROM sqlite_master WHERE name = 'cache_items'"), 'a table the description does not hold is kept');
+        self::assertSame([['id' => 1, 'title' => 'Hello', 'slug' => '', 'author_id' => 1], ['id' => 2, 'title' => 'World', 'slug' => '', 'author_id' => null]], self::query($pdo, 'SELECT id, title, slug, author_id FROM page ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC));
+        self::assertSame([['name' => 'Ada', 'email' => null]], self::query($pdo, 'SELECT name, email FROM author')->fetchAll(\PDO::FETCH_ASSOC));
 
         // The rebuilt keys hold: a page's revision goes with it.
         $pdo->exec('INSERT INTO revision (id, page_id) VALUES (1, 1)');
         $pdo->exec('DELETE FROM page WHERE id = 1');
-        self::assertSame(0, (int) $pdo->query('SELECT COUNT(*) FROM revision')->fetchColumn());
+        self::assertSame(0, (int) self::query($pdo, 'SELECT COUNT(*) FROM revision')->fetchColumn());
 
         // And back: the first version again, the rows of the columns both hold kept.
         $creator->update(self::before());
         self::assertSame([], SqliteSchema::read($pdo, ['cache_items', 'revision'], self::types())->differences(self::before()));
-        self::assertSame([['id' => 2, 'title' => 'World']], $pdo->query('SELECT id, title FROM page')->fetchAll(\PDO::FETCH_ASSOC));
+        self::assertSame([['id' => 2, 'title' => 'World']], self::query($pdo, 'SELECT id, title FROM page')->fetchAll(\PDO::FETCH_ASSOC));
     }
 
     public function testTheFixturesComeFromAnEmptyDatabaseByUpdateAlone(): void
@@ -259,7 +280,7 @@ final class SchemaUpdateTest extends TestCase
         }
         $pdo = new \PDO($dsn, (string) getenv('OMNIBRIDGE_TEST_MYSQL_USER'), (string) getenv('OMNIBRIDGE_TEST_MYSQL_PASSWORD'), [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-        foreach ($pdo->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()")->fetchAll(\PDO::FETCH_COLUMN) as $table) {
+        foreach (self::column($pdo, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()") as $table) {
             $pdo->exec('DROP TABLE `'.$table.'`');
         }
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
@@ -271,7 +292,7 @@ final class SchemaUpdateTest extends TestCase
         self::seed($pdo);
         // The tables of the database the description does not hold (kept by every update) left out of the comparison.
         $read = static function (Description $description) use ($pdo, $types): MySqlSchema {
-            $tables = $pdo->query('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchAll(\PDO::FETCH_COLUMN);
+            $tables = self::column($pdo, 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()');
 
             return MySqlSchema::read($pdo, null, array_values(array_diff($tables, array_keys($description->tables))), $types->mysql());
         };
@@ -282,6 +303,6 @@ final class SchemaUpdateTest extends TestCase
             self::assertSame([], $read($description)->differences($description), 'version '.$version);
             self::assertSame([], $creator->alterations($description, ['doctrine_migration_versions']), 'version '.$version.': nothing left');
         }
-        self::assertSame(1, (int) $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'doctrine_migration_versions'")->fetchColumn());
+        self::assertSame(1, (int) self::query($pdo, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'doctrine_migration_versions'")->fetchColumn());
     }
 }

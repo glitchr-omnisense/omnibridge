@@ -38,7 +38,7 @@ interface AlterStatements
      * The statements that bring the database read to the description, in the order they run; none when the
      * database already holds the description's tables.
      *
-     * @param array<string, array<string, mixed>> $tables the database's tables, as MySqlSchema::read() / SqliteSchema::read() give them
+     * @param array<string, array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string}>}> $tables the database's tables, as MySqlSchema::read() / SqliteSchema::read() give them
      *
      * @return list<string>
      */

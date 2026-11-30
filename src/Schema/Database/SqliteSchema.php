@@ -146,7 +146,7 @@ final class SqliteSchema
      * A table of the description as read() would read it from the database SqliteStatements make: what differences()
      * compares a table with, and what SqliteStatements::alter() brings a table to.
      *
-     * @return array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array<string, mixed>>}
+     * @return array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string}>}
      */
     public function expected(Table $table): array
     {
@@ -156,7 +156,7 @@ final class SqliteSchema
             $resolved = $this->types->resolve($column);
             $default = Literals::default($resolved);
             $columns[$name] = [
-                'type' => preg_replace('/ PRIMARY KEY AUTOINCREMENT$/', '', $statements->sqlType($resolved)),
+                'type' => (string) preg_replace('/ PRIMARY KEY AUTOINCREMENT$/', '', $statements->sqlType($resolved)),
                 'nullable' => $column->nullable,
                 'default' => $default ?? ($column->nullable ? 'NULL' : null),
                 'autoincrement' => $column->autoincrement,

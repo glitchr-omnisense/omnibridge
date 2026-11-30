@@ -42,6 +42,8 @@ final class CallbacksTest extends TestCase
         self::assertSame($description->toArray(), $read->toArray());
         self::assertSame(['touch'], $read->entity(Ticket::class)->callbacks['preUpdate']);
         self::assertArrayHasKey('callbacks', $description->entity(Ticket::class)->toArray(), 'exported in the JSON form');
-        self::assertArrayNotHasKey('callbacks', (new Builder())->build([])->toArray()['entities'] ?? [], 'nothing for no entity');
+        $entities = (new Builder())->build([])->toArray()['entities'] ?? [];
+        self::assertIsArray($entities);
+        self::assertArrayNotHasKey('callbacks', $entities, 'nothing for no entity');
     }
 }

@@ -100,7 +100,7 @@ final class SqliteStatements implements Statements, AlterStatements
                 }
                 foreach ($actual['indexes'] as $index => $properties) {
                     if (!isset($expected['indexes'][$index]) || $expected['indexes'][$index] != $properties) {
-                        $changes[] = 'DROP INDEX '.self::quote((string) $index);
+                        $changes[] = 'DROP INDEX '.self::quote($index);
                     }
                 }
                 foreach ($table->indexes as $index) {
@@ -132,8 +132,8 @@ final class SqliteStatements implements Statements, AlterStatements
      * Whether ALTER TABLE ... ADD COLUMN and the indexes' statements are enough: the table read holds the
      * description's columns in their order, then only new ones SQLite can add, the same primary key and foreign keys.
      *
-     * @param array<string, mixed> $expected SqliteSchema::expected()'s
-     * @param array<string, mixed> $actual   as SqliteSchema::read() reads the table
+     * @param array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string}>} $expected SqliteSchema::expected()'s
+     * @param array{columns: array<string, array{type: string, nullable: bool, default: ?string, autoincrement: bool}>, primaryKey: list<string>, indexes: array<string, array{columns: list<string>, unique: bool, flags: list<string>}>, foreignKeys: array<string, array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string}>} $actual   as SqliteSchema::read() reads the table
      */
     private function addable(Table $table, array $expected, array $actual): bool
     {

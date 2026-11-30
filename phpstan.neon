@@ -18,3 +18,7 @@ parameters:
         -
             identifier: attribute.notFound
             path: tests/Fixtures/Schema/Vocabulary/*
+        # The Doctrine fixtures of the lifecycle callbacks: read without doctrine/orm, as above.
+        -
+            identifier: attribute.notFound
+            path: tests/Fixtures/Schema/Callbacks/*

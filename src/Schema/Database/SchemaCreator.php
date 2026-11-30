@@ -77,6 +77,7 @@ final class SchemaCreator
         $tables = match ($this->driver()) {
             'mysql' => MySqlSchema::read($this->pdo, null, $ignore, $this->types->mysql())->tables,
             'sqlite' => SqliteSchema::read($this->pdo, $ignore, $this->types)->tables,
+            default => throw new \DomainException(\sprintf('No schema reader for PDO\'s "%s" driver (mysql and sqlite are read).', $this->driver())),
         };
 
         return $writer->alter($description, $tables);
@@ -107,7 +108,7 @@ final class SchemaCreator
 
         $pragma = static fn (string $statement): bool => 1 === preg_match('/^PRAGMA\s+foreign_keys\s*=/i', $statement);
         $keys = array_values(array_filter($statements, $pragma));
-        $before = [] === $keys ? null : (int) $this->pdo->query('PRAGMA foreign_keys')->fetchColumn();
+        $before = [] === $keys ? null : (int) ($this->pdo->query('PRAGMA foreign_keys') ?: throw new \RuntimeException('PRAGMA foreign_keys could not be read.'))->fetchColumn();
         if (null !== $before) {
             $this->pdo->exec('PRAGMA foreign_keys = OFF');
         }

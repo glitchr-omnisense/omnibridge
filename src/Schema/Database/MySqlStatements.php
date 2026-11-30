@@ -102,20 +102,6 @@ final class MySqlStatements implements Statements, AlterStatements
                 }
             }
         }
-        $touches = static function (string $table, array $key) use ($changed): bool {
-            foreach ($key['columns'] as $column) {
-                if (isset($changed[$table][$column])) {
-                    return true;
-                }
-            }
-            foreach ($key['referencedColumns'] as $column) {
-                if (isset($changed[$key['table']][$column])) {
-                    return true;
-                }
-            }
-
-            return false;
-        };
 
         foreach ($description->tables as $name => $table) {
             if (!isset($tables[$name])) {
@@ -129,20 +115,20 @@ final class MySqlStatements implements Statements, AlterStatements
             $wanted = $expected[$name];
 
             foreach ($actual['foreignKeys'] as $key => $properties) {
-                if (!isset($wanted['foreignKeys'][$key]) || $wanted['foreignKeys'][$key] != $properties || $touches($name, $properties)) {
-                    $dropKeys[] = 'ALTER TABLE '.self::quote($name).' DROP FOREIGN KEY '.self::quote((string) $key);
+                if (!isset($wanted['foreignKeys'][$key]) || $wanted['foreignKeys'][$key] != $properties || self::touches($changed, $name, $properties)) {
+                    $dropKeys[] = 'ALTER TABLE '.self::quote($name).' DROP FOREIGN KEY '.self::quote($key);
                 }
             }
             foreach ($table->foreignKeys as $foreignKey) {
                 $actualKey = $actual['foreignKeys'][$foreignKey->name] ?? null;
-                if (null === $actualKey || $actualKey != $wanted['foreignKeys'][$foreignKey->name] || $touches($name, $actualKey)) {
+                if (null === $actualKey || $actualKey != $wanted['foreignKeys'][$foreignKey->name] || self::touches($changed, $name, $actualKey)) {
                     $addKeys[] = 'ALTER TABLE '.self::quote($name).' ADD '.self::foreignKey($foreignKey);
                 }
             }
 
             foreach ($actual['indexes'] as $index => $properties) {
                 if (!isset($wanted['indexes'][$index]) || $wanted['indexes'][$index] != $properties) {
-                    $dropIndexes[] = 'ALTER TABLE '.self::quote($name).' DROP INDEX '.self::quote((string) $index);
+                    $dropIndexes[] = 'ALTER TABLE '.self::quote($name).' DROP INDEX '.self::quote($index);
                 }
             }
             foreach ($table->indexes as $index) {
@@ -161,7 +147,7 @@ final class MySqlStatements implements Statements, AlterStatements
                 $previous = $column;
             }
             foreach (array_diff_key($actual['columns'], $table->columns) as $column => $_) {
-                $dropColumns[] = 'ALTER TABLE '.self::quote($name).' DROP '.self::quote((string) $column);
+                $dropColumns[] = 'ALTER TABLE '.self::quote($name).' DROP '.self::quote($column);
             }
 
             if ($table->primaryKey !== $actual['primaryKey']) {
@@ -174,6 +160,28 @@ final class MySqlStatements implements Statements, AlterStatements
         }
 
         return [...$dropKeys, ...$dropIndexes, ...$create, ...$columns, ...$dropColumns, ...$primaryKeys, ...$addIndexes, ...$addKeys];
+    }
+
+    /**
+     * Whether a foreign key is on a changed column, its own or a referenced one.
+     *
+     * @param array<string, array<string, true>> $changed the changed columns, by table
+     * @param array{columns: list<string>, table: string, referencedColumns: list<string>, onDelete: ?string, onUpdate: ?string} $key
+     */
+    private static function touches(array $changed, string $table, array $key): bool
+    {
+        foreach ($key['columns'] as $column) {
+            if (isset($changed[$table][$column])) {
+                return true;
+            }
+        }
+        foreach ($key['referencedColumns'] as $column) {
+            if (isset($changed[$key['table']][$column])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** The CREATE TABLE of one table: its columns, indexes and primary key, its options. */
