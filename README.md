@@ -76,8 +76,8 @@ The structure of an application's data - tables, columns and their types,
 indexes and unique constraints, relations and their join columns, hierarchies
 and their discriminators, the names the naming gives - described once, outside
 any ORM (Marco's bridge principle, 2026-10-19: several persistence techniques,
-the same tables), so that Doctrine reads it today and another persistence
-(Eloquent or other) maps the same tables from it tomorrow.
+the same tables), so that Doctrine and Eloquent (omnibridge/eloquent) both
+map the same tables from it, and another persistence can too.
 
 - `Schema\Declaration\*`: what the entity classes declare, read from their
   attributes by reflection and **without instantiating them** - the attributes
