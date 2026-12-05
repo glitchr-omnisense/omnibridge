@@ -75,8 +75,8 @@ accessors in a class of its own over the same state, as omnisense/omnibase's
 The structure of an application's data - tables, columns and their types,
 indexes and unique constraints, relations and their join columns, hierarchies
 and their discriminators, the names the naming gives - described once, outside
-any ORM (Marco's bridge principle, 2026-10-19: several persistence techniques,
-the same tables), so that Doctrine and Eloquent (omnibridge/eloquent) both
+any ORM (the bridge principle: several persistence techniques, the same
+tables), so that Doctrine and Eloquent (omnibridge/eloquent) both
 map the same tables from it, and another persistence can too.
 
 - `Schema\Declaration\*`: what the entity classes declare, read from their
