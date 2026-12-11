@@ -336,8 +336,8 @@ final class Processor
         $expected = match ($node['type']) {
             'array' => \is_array($value) ? null : 'array',
             'bool' => \is_bool($value) || (null === $value && self::nullable($node)) ? null : (self::nullable($node) ? 'bool" or "null' : 'bool'),
-            'int' => \is_int($value) ? null : 'int',
-            'float' => \is_int($value) || \is_float($value) ? null : 'float',
+            'int' => \is_int($value) || (null === $value && self::nullable($node)) ? null : (self::nullable($node) ? 'int" or "null' : 'int'),
+            'float' => \is_int($value) || \is_float($value) || (null === $value && self::nullable($node)) ? null : (self::nullable($node) ? 'float" or "null' : 'float'),
             'scalar', 'enum' => \is_scalar($value) || null === $value || ('enum' === $node['type'] && $value instanceof \UnitEnum) ? null : 'scalar',
             'mixed' => null,
             default => throw new \LogicException(\sprintf('Unknown option type "%s" at path "%s" (one of %s).', $node['type'], $path, implode(', ', self::TYPES))),

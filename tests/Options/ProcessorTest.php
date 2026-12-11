@@ -18,6 +18,8 @@ final class ProcessorTest extends TestCase
         'enabled' => ['type' => 'bool', 'default' => true, 'info' => 'On or off'],
         'mode' => ['type' => 'bool', 'default' => null],
         'size' => ['type' => 'int', 'default' => 3, 'min' => 0],
+        'count' => ['type' => 'int', 'default' => null],
+        'ratio' => ['type' => 'float', 'default' => null],
         'level' => ['type' => 'enum', 'values' => ['low', 'high'], 'default' => 'low'],
         'old' => ['type' => 'scalar', 'deprecated' => ['package' => 'acme/options', 'since' => '1.0', 'message' => 'The "%node%" option at "%path%" is gone.']],
         'section' => ['type' => 'array', 'defaults' => true, 'children' => [
@@ -32,7 +34,7 @@ final class ProcessorTest extends TestCase
     public function testTheDefaults(): void
     {
         self::assertSame([
-            'enabled' => true, 'mode' => null, 'size' => 3, 'level' => 'low',
+            'enabled' => true, 'mode' => null, 'size' => 3, 'count' => null, 'ratio' => null, 'level' => 'low',
             'section' => ['path' => '%kernel.project_dir%/var', 'roles' => [], 'tags' => []],
             'named' => [], 'firewalls' => ['main'],
         ], Processor::defaults(self::SCHEMA, 'acme'));
@@ -41,11 +43,13 @@ final class ProcessorTest extends TestCase
     public function testNormalisedAndMerged(): void
     {
         $config = Processor::process(self::SCHEMA, 'acme', [
-            ['enabled' => null, 'section' => ['roles' => ['A'], 'tags' => ['a']], 'named' => [['name' => 'x', 'icon' => 'i']]],
+            ['enabled' => null, 'count' => null, 'ratio' => null, 'section' => ['roles' => ['A'], 'tags' => ['a']], 'named' => [['name' => 'x', 'icon' => 'i']]],
             ['section' => ['roles' => ['B'], 'tags' => ['b']], 'named' => ['y' => []]],
         ]);
 
         self::assertTrue($config['enabled'], 'null is true for a boolean with a default');
+        self::assertNull($config['count'], 'null is taken by a number whose default is null (Symfony 8.2.1)');
+        self::assertNull($config['ratio']);
         self::assertSame(['B'], $config['section']['roles'], 'replaced: no deep merging');
         self::assertSame(['a', 'b'], $config['section']['tags'], 'a list is appended');
         self::assertSame(['x' => ['icon' => 'i'], 'y' => ['icon' => null]], $config['named']);
@@ -57,6 +61,9 @@ final class ProcessorTest extends TestCase
             [['enabld' => 1], 'Unrecognized option "enabld" under "acme". Did you mean "enabled"?'],
             [['enabled' => 'yes'], "Invalid type for path \"acme.enabled\". Expected \"bool\", but got \"string\".\nHint: On or off"],
             [['mode' => 1], 'Invalid type for path "acme.mode". Expected "bool" or "null", but got "int".'],
+            [['size' => null], 'Invalid type for path "acme.size". Expected "int", but got "null".'],
+            [['count' => 'x'], 'Invalid type for path "acme.count". Expected "int" or "null", but got "string".'],
+            [['ratio' => 'x'], 'Invalid type for path "acme.ratio". Expected "float" or "null", but got "string".'],
             [['size' => -1], 'The value -1 is too small for path "acme.size". Should be greater than or equal to 0'],
             [['level' => 'mid'], 'The value "mid" is not allowed for path "acme.level". Permissible values: "low", "high".'],
             [['section' => 'x'], 'Invalid type for path "acme.section". Expected "array", but got "string"'],

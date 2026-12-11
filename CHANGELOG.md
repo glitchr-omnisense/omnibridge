@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.2] - 2026-12-11
+
+### Fixed
+- `Options\Processor` takes null for an `int` or `float` option whose default is null, and words the refusal
+  `Expected "int" or "null"` / `"float" or "null"`, as Symfony 8.2.1's integer and float nodes do (a boolean already
+  did): the same options validate alike under Symfony and Laravel.
+
 ## [2.1.1] - 2026-11-30
 
 ### Fixed
